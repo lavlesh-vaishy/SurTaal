@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SurTaal — Free Music</title>
+<meta name="description" content="SurTaal: free music app — Hindi, Bhojpuri, Punjabi, Tamil, Telugu aur English gaane, YouTube ke official player ke saath.">
+<meta name="theme-color" content="#121212">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <main id="main" tabindex="-1" aria-live="polite"></main>
+
+  <!-- Mini player (persistent, bottom nav ke upar) -->
+  <div id="mini" class="mini hidden" role="region" aria-label="Mini player">
+    <div class="mini-player-slot" aria-hidden="true"></div>
+    <button class="mini-info" id="miniOpen" aria-label="Now Playing kholein">
+      <span class="mini-title" id="miniTitle">—</span>
+      <span class="mini-artist" id="miniArtist"></span>
+    </button>
+    <button class="icon-btn" id="miniLike" aria-label="Liked Songs me jodein"></button>
+    <button class="icon-btn" id="miniPlay" aria-label="Play"></button>
+    <div class="mini-progress"><div id="miniProg"></div></div>
+  </div>
+
+  <nav id="nav" class="bottom-nav" aria-label="Main navigation">
+    <button data-tab="home" aria-label="Home"><span class="ni"></span><span>Home</span></button>
+    <button data-tab="search" aria-label="Search"><span class="ni"></span><span>Search</span></button>
+    <button data-tab="library" aria-label="Your Library"><span class="ni"></span><span>Your Library</span></button>
+    <button data-tab="create" aria-label="Create playlist"><span class="ni"></span><span>Create</span></button>
+  </nav>
+
+  <!-- Overlays -->
+  <section id="np" class="overlay np hidden" role="dialog" aria-modal="true" aria-label="Now Playing"></section>
+  <section id="queue" class="overlay queue hidden" role="dialog" aria-modal="true" aria-label="Queue"></section>
+  <div id="drawerWrap" class="drawer-wrap hidden"><div class="scrim" data-close="drawer"></div><aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-label="Profile menu"></aside></div>
+  <div id="sheetWrap" class="sheet-wrap hidden"><div class="scrim" data-close="sheet"></div><div id="sheet" class="sheet" role="dialog" aria-modal="true"></div></div>
+  <div id="modalWrap" class="sheet-wrap modal-wrap hidden"><div class="scrim" data-close="modal"></div><div id="modal" class="modal" role="dialog" aria-modal="true"></div></div>
+
+  <!-- Official YouTube IFrame player: hamesha visible jab gaana load ho -->
+  <div id="ytHost" class="yt-host off" aria-label="YouTube video player"><div id="ytPlayer"></div></div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
