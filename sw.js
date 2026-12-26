@@ -1,5 +1,5 @@
 /* SurTaal service worker — sirf app shell cache karta hai (audio/video kabhi cache nahi). */
-const CACHE = 'surtaal-shell-v1';
+const CACHE = 'surtaal-shell-v2';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png'];
 

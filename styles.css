@@ -279,3 +279,23 @@ span.sthumb,span.qimg{display:block;overflow:hidden}
 .cimg>div,.qimg>div,span.sthumb>div,.qimg>span.ini{width:100%;height:100%}
 .pl-cover{grid-template-rows:1fr 1fr;height:100%}
 .menu-item svg{flex:none}
+
+/* ---------- Audius source + EQ (v1.1) ---------- */
+.au-badge{display:inline-block;font-size:10px;font-weight:700;line-height:1;padding:3px 5px;border-radius:4px;background:#cc0fe0;color:#fff;margin-right:6px;vertical-align:1px;letter-spacing:.2px}
+.au-tag{font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px;background:#cc0fe0;color:#fff;vertical-align:4px;margin-left:6px}
+.au-sub{margin:-6px 0 10px;font-size:13px}
+.src-tabs{margin-top:10px}
+.src-note{font-size:12.5px;margin:6px 0 2px}
+.q-note{font-size:12.5px;margin:4px 0 8px}
+.mini-player-slot img,.q-slot img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+.np-art.au-art{overflow:hidden}
+.np-art.au-art img{width:100%;height:100%;object-fit:cover;display:block}
+.eq-row{padding:0 20px}
+.eq-note{margin:6px 20px 10px}
+.eq-presets{margin:4px 0 8px}
+.eq-bands{padding:4px 20px}
+.eq-band{display:flex;align-items:center;gap:10px;min-height:40px}
+.eq-f{width:56px;flex:none;font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums}
+.eq-v{width:54px;flex:none;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+.eq-range{flex:1;accent-color:var(--green);min-height:32px}
+audio[hidden]{display:none}

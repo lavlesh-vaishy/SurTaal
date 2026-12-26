@@ -11,6 +11,9 @@ Saare gaane **YouTube ke official IFrame Player** se chalte hain. Koi ads add na
 
 ## Features / Khaasiyat
 
+- **Back button (v1.1)** — Android/browser back ek-ek screen peeche jaata hai (Home → artist → playlist → Now Playing → wapas), pehle sheets/menu/drawer/queue band hote hain, Home par "Dobara back dabayein exit ke liye" (2 second me dobara = exit). Tabs history nahi badhate.
+- **Do sources (v1.1)** — YouTube (official player) + Audius (background + EQ). Search me source tab, Home par Audius section, Audius gaanon par badge; queue dono mila sakti hai.
+
 - **Onboarding** — pasandida languages (Hindi, English, Punjabi, Tamil, Telugu, Malayalam, Bengali, Kannada, Bhojpuri) aur artists chuniye. Artist photos sirf screen par dikhne par load hoti hain aur 7 din cache rehti hain (API quota bachane ke liye).
 - **Home** — filter chips, *Start listening*, "Artists you like" mixes, Recents, har language ka Trending.
 - **Search** — "Kya sunna hai?" search bar, category tiles (Bollywood, Bhojpuri, Romantic, Party, Lo-fi…), recent searches. Results 6 ghante cache.
@@ -18,7 +21,7 @@ Saare gaane **YouTube ke official IFrame Player** se chalte hain. Koi ads add na
 - **Playlist / Mix / Artist pages** — cover, artists, total duration, save/follow, share, shuffle, green play button, har gaane par ⋮ menu (Share, Like, Add to playlist, Add to Queue, Go to Queue, Go to artist).
 - **Now Playing** — official YouTube player (≥200×200) cover ki jagah, like, prev/play/next, shuffle, repeat (off / all / one), seek bar with time. Queue screen.
 - **Profile drawer** — Listening stats (top artists, top songs — sirf aapki local history se), Recents, Settings.
-- **Settings** — Data saver (kam quality), Autoplay similar songs (default ON, same artist se), Gapless toggle, Sleep timer, Languages, History/Cache clear, About. Equaliser: *jaldi aa raha hai*.
+- **Settings** — Data saver (kam quality), Autoplay similar songs (default ON, same artist se), Gapless toggle, Sleep timer, Languages, History/Cache clear, About. Equaliser: 10-band Web Audio EQ (Flat, Bass Boost, Bollywood/Vocal, Treble, Pop, Rock + sliders) — sirf Audius gaanon par.
 - **Lock-screen controls** (Media Session API), **Android back button** panels band karta hai, **share links** `#play=VIDEOID`.
 - **Storage** — sab kuch phone ke `localStorage` me. Optional **Google sign-in** (Firebase) se Firestore `music_users/{uid}` me sync; permission na mile to chup-chaap local par chalta rehta hai.
 
@@ -33,7 +36,8 @@ Saare gaane **YouTube ke official IFrame Player** se chalte hain. Koi ads add na
 ## Legal note / Zaroori baat
 
 - Playback **sirf** YouTube ke official IFrame Player API se hota hai. Player kabhi chhupaya nahi jata, YouTube ke ads/branding ko chheda nahi jata, aur **koi audio/video download ya store nahi hota** (service worker sirf app shell cache karta hai).
-- YouTube ke niyamon ki wajah se **screen band hone par ya app background me jaane par music ruk sakta hai.**
+- YouTube ke niyamon ki wajah se **YouTube gaane screen band hone par ya app background me jaane par ruk jaate hain.**
+- **Audius** (free, legal indie music, open API) ke gaane HTML `<audio>` se chalte hain — ye background/screen-off me bhi chalte hain (Android app me "SurTaal chal raha hai" notification ke saath) aur EQ inhi par lagta hai.
 - Jo gaane owner ne embed ke liye band kiye hain (error 101/150), unhe app apne aap skip karke agla gaana chalata hai.
 - SurTaal YouTube ya Google se affiliated nahi hai. Use YouTube Terms of Service ke under hota hai.
 

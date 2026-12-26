@@ -1,6 +1,7 @@
 /* SurTaal — free music PWA
-   Playback sirf YouTube ke official IFrame Player API se hota hai.
-   Koi download nahi, koi ad-blocking nahi, player kabhi hide nahi hota. */
+   Do sources: (1) YouTube — sirf official IFrame Player API (koi download/extraction nahi, player kabhi
+   hide nahi hota, background/screen-off play nahi). (2) Audius — free/legal open API, HTML <audio> se,
+   isliye background play + Web Audio EQ sirf Audius gaanon par. */
 (function () {
   'use strict';
 
@@ -148,6 +149,7 @@
     if (k === 'quota') return '<b>Aaj ka YouTube quota khatam ho gaya.</b> Search kal (IST dopahar ~1:30 ke baad) phir chalega. Tab tak Liked Songs, playlists aur pehle dekhe gaane chala sakte ho.';
     if (k === 'key') return '<b>YouTube API key kaam nahi kar rahi.</b> config.js me key check karein (YouTube Data API v3 enabled ho aur referrer restriction sahi ho).';
     if (k === 'net') return '<b>Internet nahi mil raha.</b> Connection check karke dobara try karein.';
+    if (k === 'au' || k === 'aunet') return '<b>Audius se gaane nahi mil paaye.</b> Internet check karein ya thodi der baad try karein.';
     return '<b>Kuch gadbad ho gayi.</b> Thodi der baad try karein.';
   }
   async function apiGet(path, params) {
@@ -218,6 +220,52 @@
     const s = parseSong(id, it.snippet.title, it.snippet.channelTitle); cacheSet('v:' + id, s); return s;
   }
 
+  /* =================== Audius API (free, no key) =================== */
+  const AU_APP = 'SurTaal';
+  let auHost = null;
+  const isAu = s => !!s && s.src === 'au';
+  async function auBase() {
+    if (auHost) return auHost;
+    const c = cacheGet('au:host', H6); if (c) return (auHost = c);
+    try {
+      const j = await (await fetch('https://api.audius.co')).json();
+      const hosts = (j.data || []).filter(h => /^https:\/\//.test(h));
+      auHost = hosts[Math.floor(Math.random() * hosts.length)] || 'https://api.audius.co';
+    } catch (e) { auHost = 'https://api.audius.co'; }
+    cacheSet('au:host', auHost); return auHost;
+  }
+  async function auGet(path, params) {
+    const base = await auBase();
+    const u = new URL(base + '/v1' + path);
+    Object.entries(Object.assign({}, params, { app_name: AU_APP })).forEach(([k, v]) => u.searchParams.set(k, v));
+    let r, j;
+    try { r = await fetch(u.toString()); j = await r.json(); } catch (e) { auHost = null; cacheSet('au:host', ''); throw new ApiError('aunet', String(e)); }
+    if (!r.ok) throw new ApiError('au', String(r.status));
+    return (j && j.data) || [];
+  }
+  function auSong(t) {
+    const art = t.artwork || {};
+    return {
+      id: 'au_' + t.id, src: 'au', aid: t.id, title: decode(t.title || 'Untitled'),
+      artist: decode((t.user || {}).name || 'Audius artist'),
+      thumb: art['480x480'] || art['150x150'] || 'icons/icon-192.png', dur: t.duration || 0,
+      link: t.permalink ? 'https://audius.co' + t.permalink : 'https://audius.co'
+    };
+  }
+  const auOk = t => t && t.id && t.is_streamable !== false && !t.is_stream_gated && !t.is_delete;
+  function auCached(key, fn) {
+    const c = cacheGet(key, H6); if (c) return Promise.resolve(c);
+    return once(key, async () => {
+      try { const v = await fn(); cacheSet(key, v); return v; }
+      catch (e) { const st = cacheGet(key, 0, true); if (st) return st; throw e; }
+    });
+  }
+  const auSearch = (q, limit = 25) => auCached('au:s:' + q.toLowerCase().trim() + ':' + limit,
+    async () => (await auGet('/tracks/search', { query: q, limit: String(limit) })).filter(auOk).map(auSong));
+  const auTrending = (limit = 25) => auCached('au:t:' + limit,
+    async () => (await auGet('/tracks/trending', { time: 'week', limit: String(limit) })).filter(auOk).map(auSong));
+  const auStreamUrl = s => `${auHost || 'https://api.audius.co'}/v1/tracks/${encodeURIComponent(s.aid)}/stream?app_name=${AU_APP}`;
+
   /* =================== lazy photos & sections =================== */
   function setPhoto(el, url) {
     el.dataset.done = '1';
@@ -247,13 +295,14 @@
   /* =================== UI helpers =================== */
   const isLiked = id => S.liked.some(s => s.id === id);
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600); }
+  const AU_BADGE = '<span class="au-badge" title="Audius — background play + EQ">Audius</span>';
   function songRow(s, lid, i, opts = {}) {
     const cur = Q.cur(); const playing = cur && cur.id === s.id;
     return `<div class="song${playing ? ' playing' : ''}">
       <button class="sbtn" data-act="playlist" data-list="${lid}" data-i="${i}" aria-label="${esc(s.title)} chalaayein">
         ${opts.num ? `<span class="snum">${i + 1}</span>` : ''}
         <img class="sthumb" src="${esc(s.thumb)}" alt="" loading="lazy">
-        <span class="smeta"><span class="stitle">${esc(s.title)}</span><span class="sartist">${isLiked(s.id) ? `<span class="liked-dot">${ic('heartFill')}</span>` : ''}${esc(s.artist)}</span></span>
+        <span class="smeta"><span class="stitle">${esc(s.title)}</span><span class="sartist">${isAu(s) ? AU_BADGE : ''}${isLiked(s.id) ? `<span class="liked-dot">${ic('heartFill')}</span>` : ''}${esc(s.artist)}</span></span>
       </button>
       ${opts.remove ? `<button class="icon-btn dim" data-act="q-remove" data-i="${opts.remove}" aria-label="Queue se hatayein">${ic('close')}</button>` :
         `<button class="icon-btn dim" data-act="song-more" data-list="${lid}" data-i="${i}" aria-label="${esc(s.title)} ke options">${ic('more')}</button>`}
@@ -262,7 +311,7 @@
   function songCard(s, lid, i) {
     return `<button class="card" data-act="playlist" data-list="${lid}" data-i="${i}" aria-label="${esc(s.title)} — ${esc(s.artist)}">
       <div class="cimg"><img src="${esc(s.thumb)}" alt="" loading="lazy"></div>
-      <div class="ct">${esc(s.title)}</div><div class="cs">${esc(s.artist)}</div></button>`;
+      <div class="ct">${esc(s.title)}</div><div class="cs">${isAu(s) ? AU_BADGE : ''}${esc(s.artist)}</div></button>`;
   }
   function mixCover(name) {
     const c = hashColor(name, STRIPS);
@@ -285,13 +334,20 @@
   }
   const userName = () => (fbUser && fbUser.displayName) || 'Music Lover';
 
-  /* =================== layers & Android back =================== */
+  /* =================== navigation stack & back button =================== */
+  /* Har screen/overlay ek history entry hai: [sentinel st:-1] [root st:0] [layer1 st:1] ...
+     Back (Android ya browser) hamesha sirf upar wali layer hatata hai. Root par: dusre tab se Home,
+     Home par "Dobara back dabayein" — 2 second me dobara dabane par exit. Tabs history nahi badhate. */
   const layers = []; // {type:'page',page} | {type:'np'|'queue'|'drawer'|'sheet'|'modal'}
-  let afterPop = [];
-  history.replaceState({ st: 0 }, '');
+  const NAV_SID = uid();
+  const IS_APP = !!window.SurTaalAndroid;
+  let afterPop = [], navIgnore = 0, lastRootBack = 0;
+  const navState = st => ({ st, sid: NAV_SID });
+  history.replaceState(navState(-1), '');
+  history.pushState(navState(0), '');
   function pushLayer(l) {
     if (l.type === 'page') l.scroll = window.scrollY;
-    layers.push(l); history.pushState({ st: layers.length }, '');
+    layers.push(l); history.pushState(navState(layers.length), '');
   }
   function goBack(cb) { if (!layers.length) { cb && cb(); return; } afterPop.push(cb); history.back(); }
   function goBackTo(depth, cb) { const n = layers.length - depth; if (n <= 0) { cb && cb(); return; } afterPop.push(cb); history.go(-n); }
@@ -302,17 +358,44 @@
     else if (l.type === 'sheet') $('#sheetWrap').classList.add('hidden');
     else if (l.type === 'modal') $('#modalWrap').classList.add('hidden');
   }
-  window.addEventListener('popstate', e => {
-    const target = (e.state && typeof e.state.st === 'number') ? e.state.st : 0;
+  function popLayersTo(target) {
     let pagePopped = null;
     while (layers.length > target) { const l = layers.pop(); hideLayerUI(l); if (l.type === 'page') pagePopped = l; }
     if (pagePopped) { renderMain(); window.scrollTo(0, pagePopped.scroll || 0); }
+  }
+  function rearmRoot() { history.pushState(navState(0), ''); }
+  function exitApp() {
+    if (IS_APP) { try { window.SurTaalAndroid.exitApp(); return; } catch (e) { } }
+    history.back(); // browser: SurTaal se pichhle page par
+  }
+  /* back on a root screen (no overlay/page left) */
+  function rootBack(fromPop) {
+    const rearm = () => { if (fromPop) rearmRoot(); };
+    if (!S.onboarded) {
+      if (onbFromSettings) { onbFromSettings = false; S.onboarded = true; save(false); renderMain(); rearm(); return; }
+      if (onbStep === 2) { onbStep = 1; renderOnboarding(); window.scrollTo(0, 0); rearm(); return; }
+    } else if (tab !== 'home') { tab = 'home'; renderMain(); window.scrollTo(0, 0); rearm(); return; }
+    const t = now();
+    if (t - lastRootBack < 2000) { lastRootBack = 0; exitApp(); return; }
+    lastRootBack = t; toast('Dobara back dabayein exit ke liye'); rearm();
+  }
+  /* Android app ka back button yahi hook call karta hai (history entries par Chrome ke skip-rule se bachne ke liye) */
+  window.SurTaalBack = () => { if (layers.length) goBack(); else rootBack(false); return true; };
+  window.addEventListener('popstate', e => {
+    if (navIgnore) { navIgnore--; return; }
+    const st = e.state, mine = st && st.sid === NAV_SID && typeof st.st === 'number';
+    const target = mine ? st.st : -1;
+    if (target > layers.length) { navIgnore++; history.go(layers.length - target); return; } // forward button: ignore
+    popLayersTo(Math.max(0, target));
     placeHost();
+    if (target < 0) rootBack(true);
     const cbs = afterPop; afterPop = []; cbs.forEach(f => f && f());
   });
   const topOf = type => layers.some(l => l.type === type);
   function topPage() { for (let i = layers.length - 1; i >= 0; i--) if (layers[i].type === 'page') return layers[i].page; return null; }
   function closeType(type, cb) { const i = layers.map(l => l.type).lastIndexOf(type); if (i < 0) { cb && cb(); return; } goBackTo(i, cb); }
+  /* overlays (NP/queue/sheet...) jo top page ke upar hain unhe band karo, page stack rehne do */
+  function closeOverlays(cb) { let i = layers.length; while (i > 0 && layers[i - 1].type !== 'page') i--; goBackTo(i, cb); }
 
   /* =================== player & queue =================== */
   const Q = {
@@ -321,6 +404,135 @@
     upNext() { return this.order.slice(this.pos + 1).map(i => this.list[i]); }
   };
   let yt = null, ytReady = false, pendingId = null, isPlaying = false, lastRecorded = null, seeking = false, sleepTimer = null, sleepEnd = 0, sleepAfterSong = false, cueOnly = false;
+
+  /* =================== Audius audio engine (HTML <audio>) + Web Audio EQ =================== */
+  function mkAudio(cors) {
+    const a = document.createElement('audio');
+    if (cors) a.crossOrigin = 'anonymous';
+    a.preload = 'auto'; a.setAttribute('playsinline', ''); a.hidden = true;
+    document.body.appendChild(a);
+    ['playing', 'pause', 'ended', 'error'].forEach(ev => a.addEventListener(ev, e => onAuEvent(ev, a, e)));
+    return a;
+  }
+  const audioEQ = mkAudio(true);    // CORS mode: Web Audio EQ ke liye
+  const audioPlain = mkAudio(false); // fallback: agar CORS fail ho to bina EQ
+  let auEl = null, auTry = { id: null, n: 0 }, auNoEqId = null, auNoEqToast = null;
+  const EQ_BANDS = [60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000];
+  const EQ_PRESETS = {
+    'Flat': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'Bass Boost': [7, 6, 4, 2, 0, 0, 0, 0, 0, 0],
+    'Bollywood/Vocal': [-1, -1, 0, 2, 4, 4, 3, 1, 0, -1],
+    'Treble': [0, 0, 0, 0, 0, 1, 3, 5, 6, 6],
+    'Pop': [-1, 1, 3, 4, 3, 0, -1, -1, 1, 2],
+    'Rock': [5, 4, 2, -1, -2, -1, 2, 4, 5, 5]
+  };
+  const EQK = 'surtaal_eq_v1';
+  let EQ = { on: false, preset: 'Flat', gains: EQ_PRESETS.Flat.slice() };
+  try { const r = JSON.parse(localStorage.getItem(EQK) || 'null'); if (r && Array.isArray(r.gains) && r.gains.length === EQ_BANDS.length) EQ = { on: !!r.on, preset: r.preset || 'Custom', gains: r.gains.map(x => Math.max(-12, Math.min(12, +x || 0))) }; } catch (e) { }
+  const saveEQ = () => { try { localStorage.setItem(EQK, JSON.stringify(EQ)); } catch (e) { } };
+  let actx = null, eqNodes = null, eqOut = null, eqSrc = null, eqBroken = '';
+  function ensureEQGraph() {
+    if (eqSrc) return true;
+    if (eqBroken) return false;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { eqBroken = 'Is browser me Web Audio nahi hai — EQ nahi chal sakta.'; return false; }
+    try {
+      actx = new AC();
+      eqSrc = actx.createMediaElementSource(audioEQ);
+      eqNodes = EQ_BANDS.map((f, i) => {
+        const b = actx.createBiquadFilter();
+        b.type = i === 0 ? 'lowshelf' : i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking';
+        b.frequency.value = f; b.Q.value = 1.1; b.gain.value = 0; return b;
+      });
+      eqOut = actx.createGain();
+      let n = eqSrc; eqNodes.forEach(b => { n.connect(b); n = b; }); n.connect(eqOut); eqOut.connect(actx.destination);
+      applyEQ(); return true;
+    } catch (e) { eqBroken = 'EQ shuru nahi ho paaya — gaane bina EQ chalenge.'; return false; }
+  }
+  function applyEQ() {
+    if (!eqNodes) return;
+    const on = EQ.on;
+    eqNodes.forEach((b, i) => { b.gain.value = on ? EQ.gains[i] : 0; });
+    const mx = on ? Math.max(0, ...EQ.gains) : 0;
+    eqOut.gain.value = Math.pow(10, -mx * 0.5 / 20); // boost par clipping se bachao
+  }
+  function resumeCtx() { if (actx && actx.state === 'suspended') actx.resume().catch(() => { }); }
+  function eqStatus() {
+    const c = Q.cur();
+    if (eqBroken) return eqBroken;
+    if (c && isAu(c) && auNoEqId === c.id) return 'Is gaane ka stream CORS allow nahi kar raha — ye bina EQ chal raha hai.';
+    if (c && !isAu(c)) return 'EQ sirf Audius gaanon par chalta hai (YouTube player ki audio badli nahi ja sakti).';
+    return '';
+  }
+  function stopAu() {
+    [audioEQ, audioPlain].forEach(a => { try { a.pause(); } catch (e) { } if (a.getAttribute('src')) { a.removeAttribute('src'); try { a.load(); } catch (e) { } } });
+    auEl = null;
+  }
+  function stopYT() { pendingId = null; if (ytReady && yt.pauseVideo) { try { yt.pauseVideo(); } catch (e) { } } }
+  function auLoad(c, at, plain) {
+    stopYT();
+    if (auTry.id !== c.id) auTry = { id: c.id, n: 0 };
+    const usePlain = plain || auNoEqId === c.id;
+    const el = usePlain ? audioPlain : audioEQ, other = usePlain ? audioEQ : audioPlain;
+    try { other.pause(); } catch (e) { }
+    if (other.getAttribute('src')) { other.removeAttribute('src'); try { other.load(); } catch (e) { } }
+    auEl = el;
+    if (EQ.on && !usePlain) ensureEQGraph();
+    resumeCtx();
+    el.src = auStreamUrl(c);
+    if (at) { const set = () => { el.removeEventListener('loadedmetadata', set); try { el.currentTime = at; } catch (e) { } }; el.addEventListener('loadedmetadata', set); }
+    if (cueOnly) { cueOnly = false; isPlaying = false; updatePlayUI(); return; }
+    let pr; try { pr = el.play(); } catch (e) { }
+    if (pr && pr.catch) pr.catch(err => { if (err && err.name === 'NotAllowedError') { isPlaying = false; updatePlayUI(); toast('▶ dabakar chalayein'); } });
+  }
+  function onAuEvent(ev, el) {
+    if (el !== auEl) return;
+    const c = Q.cur(); if (!isAu(c)) return;
+    if (ev === 'playing') {
+      isPlaying = true; auTry.n = 0;
+      if (lastRecorded !== c.id + ':' + Q.pos) { lastRecorded = c.id + ':' + Q.pos; S.history.unshift({ s: c, t: now() }); save(); }
+      if (el === audioPlain && auNoEqId === c.id && auNoEqToast !== c.id) { auNoEqToast = c.id; if (EQ.on) toast('Is gaane par EQ nahi chal sakta (CORS) — bina EQ chal raha hai'); if (topOf('np')) renderNP(); }
+      updatePlayUI();
+    } else if (ev === 'pause') { if (!el.ended) { isPlaying = false; updatePlayUI(); } }
+    else if (ev === 'ended') { isPlaying = false; onEnded(); }
+    else if (ev === 'error') {
+      if (!el.getAttribute('src')) return;
+      const at = el.currentTime || 0; auTry.n++;
+      // 1) dobara try (signed stream link 5 min me expire hota hai) 2) CORS ke bina 3) agla gaana
+      if (auTry.n === 1) { auLoad(c, at); return; }
+      if (auTry.n === 2 && el === audioEQ) { auNoEqId = c.id; auLoad(c, at, true); return; }
+      isPlaying = false; updatePlayUI();
+      toast('Ye Audius gaana chal nahi paaya — agla gaana');
+      setTimeout(() => next(true), 900);
+    }
+  }
+  /* generic controls: current gaane ke source ke hisaab se */
+  const curT = () => { const c = Q.cur(); if (isAu(c)) return auEl ? (auEl.currentTime || 0) : 0; return ytReady && yt.getCurrentTime ? (yt.getCurrentTime() || 0) : 0; };
+  const curD = () => { const c = Q.cur(); if (isAu(c)) return auEl && isFinite(auEl.duration) && auEl.duration > 0 ? auEl.duration : (c.dur || 0); return ytReady && yt.getDuration ? (yt.getDuration() || 0) : 0; };
+  function seekTo(t) { const c = Q.cur(); if (isAu(c)) { if (auEl) try { auEl.currentTime = Math.max(0, t); } catch (e) { } } else if (ytReady) yt.seekTo(Math.max(0, t), true); }
+  function playNow() {
+    const c = Q.cur(); if (!c) return;
+    if (isAu(c)) { resumeCtx(); if (!auEl || !auEl.getAttribute('src')) { auLoad(c, 0); return; } const pr = auEl.play(); if (pr && pr.catch) pr.catch(() => { }); }
+    else if (ytReady) yt.playVideo(); else loadYT();
+  }
+  function pauseNow() { const c = Q.cur(); if (isAu(c)) { if (auEl) auEl.pause(); } else if (ytReady) yt.pauseVideo(); }
+
+  /* Android app bridge: background service sirf Audius ke liye */
+  function nativeSync() {
+    if (!IS_APP) return;
+    const c = Q.cur(), au = !!(c && isAu(c)), playing = au && isPlaying;
+    const key = [playing, au, c && c.id].join('|'); if (key === nativeSync.k) return; nativeSync.k = key;
+    try { window.SurTaalAndroid.setAudioState(playing, au, c ? c.title : '', c ? c.artist : ''); } catch (e) { }
+  }
+  window.SurTaalNative = cmd => {
+    if (cmd === 'toggle') togglePlay(); else if (cmd === 'play') playNow(); else if (cmd === 'pause') pauseNow();
+    else if (cmd === 'next') next(false); else if (cmd === 'prev') prev();
+    return true;
+  };
+  /* YouTube policy: app background me jaaye to YouTube gaana ruk jaaye (official player, no background play) */
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && IS_APP && Q.cur() && !isAu(Q.cur()) && ytReady && isPlaying) { try { yt.pauseVideo(); } catch (e) { } }
+  });
 
   let ytLoading = false;
   function loadYT() {
@@ -350,6 +562,7 @@
   }
   function applyQuality() { if (ytReady && S.settings.dataSaver && yt.setPlaybackQuality) { try { yt.setPlaybackQuality('small'); } catch (e) { } } }
   function onYTState(e) {
+    if (isAu(Q.cur())) return;
     const st = e.data;
     isPlaying = st === 1;
     if (st === 1) {
@@ -361,14 +574,14 @@
     updatePlayUI();
   }
   function onYTError(e) {
-    const c = Q.cur();
+    const c = Q.cur(); if (isAu(c)) return;
     const code = e && e.data;
     toast(code === 101 || code === 150 ? `"${c ? c.title : 'Ye gaana'}" yahan embed nahi ho sakta — agla gaana` : 'Ye gaana chal nahi paaya — agla gaana');
     setTimeout(() => next(true), 900);
   }
   function onEnded() {
     if (sleepAfterSong) { sleepAfterSong = false; toast('Sleep timer: shubh ratri 🌙'); return; }
-    if (Q.repeat === 'one') { yt.seekTo(0, true); yt.playVideo(); return; }
+    if (Q.repeat === 'one') { seekTo(0); playNow(); return; }
     next(true);
   }
   function startQueue(songs, idx, ctx) {
@@ -381,7 +594,8 @@
   }
   function playCurrent() {
     const c = Q.cur(); if (!c) return;
-    loadInPlayer(c.id);
+    if (isAu(c)) auLoad(c, 0);
+    else { stopAu(); loadInPlayer(c.id); }
     updateNowUI();
   }
   async function next(auto) {
@@ -393,13 +607,13 @@
     if (auto) { toast('Queue khatam'); } else toast('Aage koi gaana nahi');
   }
   function prev() {
-    if (ytReady && yt.getCurrentTime && yt.getCurrentTime() > 3) { yt.seekTo(0, true); return; }
-    if (Q.pos > 0) { Q.pos--; playCurrent(); } else if (ytReady) yt.seekTo(0, true);
+    if (curT() > 3) { seekTo(0); return; }
+    if (Q.pos > 0) { Q.pos--; playCurrent(); } else seekTo(0);
   }
   async function addSimilar() {
     const c = Q.cur(); if (!c) return 0;
     try {
-      const res = await ytSearch(c.artist + ' songs', 15);
+      const res = isAu(c) ? [...await auSearch(c.artist, 15).catch(() => []), ...await auTrending(25)] : await ytSearch(c.artist + ' songs', 15);
       const have = new Set(Q.list.map(s => s.id));
       const fresh = res.filter(s => !have.has(s.id)).slice(0, 10);
       fresh.forEach(s => { Q.list.push(s); Q.order.push(Q.list.length - 1); });
@@ -409,6 +623,7 @@
   }
   function togglePlay() {
     if (!Q.cur()) return;
+    if (isAu(Q.cur())) { if (auEl && auEl.getAttribute('src') && !auEl.paused) pauseNow(); else playNow(); return; }
     if (!ytReady) { loadYT(); return; }
     const st = yt.getPlayerState ? yt.getPlayerState() : -1;
     if (st === 1 || st === 3) yt.pauseVideo(); else yt.playVideo();
@@ -439,7 +654,7 @@
     if (min === 'end') { sleepAfterSong = true; toast('Ye gaana khatam hote hi ruk jayega'); return; }
     if (!min) { toast('Sleep timer band'); return; }
     sleepEnd = now() + min * 60e3;
-    sleepTimer = setTimeout(() => { if (ytReady) yt.pauseVideo(); sleepEnd = 0; toast('Sleep timer: shubh ratri 🌙'); }, min * 60e3);
+    sleepTimer = setTimeout(() => { pauseNow(); sleepEnd = 0; toast('Sleep timer: shubh ratri 🌙'); }, min * 60e3);
     toast(`${min} min baad music ruk jayega`);
   }
   const sleepLabel = () => sleepAfterSong ? 'Gaana khatam hone par' : sleepEnd ? `${Math.ceil((sleepEnd - now()) / 60e3)} min baaki` : 'Band';
@@ -458,8 +673,10 @@
     if (topOf('np')) renderNP();
     if (topOf('queue')) renderQueue();
     $$('#main .song').forEach(r => { const b = $('.sbtn', r); const L = b && LISTS[b.dataset.list]; const s = L && L.songs[+b.dataset.i]; r.classList.toggle('playing', !!(s && s.id === c.id)); });
+    $('#mini .mini-player-slot').innerHTML = isAu(c) ? `<img src="${esc(c.thumb)}" alt="">` : '';
     setMediaSession(c);
     placeHost();
+    nativeSync();
   }
   function updatePlayUI() {
     const lbl = isPlaying ? 'Pause' : 'Play';
@@ -467,6 +684,7 @@
     const bp = $('#npPlay'); if (bp) { bp.innerHTML = ic(isPlaying ? 'pause' : 'play'); bp.setAttribute('aria-label', lbl); }
     $$('.bigplay[data-act=toggle]').forEach(b => { b.innerHTML = ic(isPlaying ? 'pause' : 'play'); b.setAttribute('aria-label', lbl); });
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    nativeSync();
   }
   function updateLikeUI() {
     const c = Q.cur(); const l = c && isLiked(c.id);
@@ -486,7 +704,7 @@
     const c = Q.cur();
     host.style.cssText = '';
     host.classList.remove('mini', 'np', 'queue', 'off');
-    if (!c) { host.classList.add('off'); return; }
+    if (!c || isAu(c)) { host.classList.add('off'); return; }
     const npI = layers.map(l => l.type).lastIndexOf('np'), qI = layers.map(l => l.type).lastIndexOf('queue');
     let target = null, cls = 'mini';
     if (qI > npI && qI >= 0) { target = $('#queue .q-slot'); cls = 'queue'; }
@@ -501,15 +719,16 @@
 
   /* ----- progress tick ----- */
   setInterval(() => {
-    if (!ytReady || !Q.cur() || !yt.getCurrentTime) return;
-    const t = yt.getCurrentTime() || 0, d = yt.getDuration() || 0;
+    const pc = Q.cur(); if (!pc) return;
+    if (!isAu(pc) && (!ytReady || !yt.getCurrentTime)) return;
+    const t = curT(), d = curD();
     $('#miniProg').style.width = d ? (t / d * 100) + '%' : '0';
     if (isPlaying) S.listenSec = (S.listenSec || 0) + 0.5;
     if (topOf('np') && !seeking) {
       const r = $('#npSeek'); if (r) { r.max = Math.max(1, Math.floor(d)); r.value = Math.floor(t); r.style.setProperty('--p', d ? (t / d * 100) + '%' : '0%'); }
       const a = $('#npCur'), b = $('#npDur'); if (a) a.textContent = fmt(t); if (b) b.textContent = fmt(d);
     }
-    if (S.settings.gapless && isPlaying && d > 10 && d - t < 0.6 && Q.repeat !== 'one' && !sleepAfterSong && Q.pos < Q.order.length - 1) { Q.pos++; playCurrent(); }
+    if (!isAu(pc) && S.settings.gapless && isPlaying && d > 10 && d - t < 0.6 && Q.repeat !== 'one' && !sleepAfterSong && Q.pos < Q.order.length - 1) { Q.pos++; playCurrent(); }
     if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && d && isPlaying && Math.floor(t) % 5 === 0) {
       try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(t, d), playbackRate: 1 }); } catch (e) { }
     }
@@ -522,19 +741,20 @@
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: c.title, artist: c.artist, album: Q.ctx.name || 'SurTaal',
-        artwork: [{ src: `https://i.ytimg.com/vi/${c.id}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }, { src: `https://i.ytimg.com/vi/${c.id}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }]
+        artwork: isAu(c) ? [{ src: c.thumb, sizes: '480x480', type: 'image/jpeg' }]
+          : [{ src: `https://i.ytimg.com/vi/${c.id}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }, { src: `https://i.ytimg.com/vi/${c.id}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }]
       });
     } catch (e) { }
   }
   if ('mediaSession' in navigator) {
     const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) { } };
-    h('play', () => ytReady && yt.playVideo());
-    h('pause', () => ytReady && yt.pauseVideo());
+    h('play', playNow);
+    h('pause', pauseNow);
     h('previoustrack', prev);
     h('nexttrack', () => next(false));
-    h('seekto', d => ytReady && yt.seekTo(d.seekTime, true));
-    h('seekbackward', d => ytReady && yt.seekTo(Math.max(0, yt.getCurrentTime() - (d.seekOffset || 10)), true));
-    h('seekforward', d => ytReady && yt.seekTo(yt.getCurrentTime() + (d.seekOffset || 10), true));
+    h('seekto', d => seekTo(d.seekTime));
+    h('seekbackward', d => seekTo(curT() - (d.seekOffset || 10)));
+    h('seekforward', d => seekTo(curT() + (d.seekOffset || 10)));
   }
 
   /* =================== share =================== */
@@ -543,7 +763,7 @@
     try { if (navigator.share) { await navigator.share({ title, text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url ? `${text} ${url}` : text); toast('Link copy ho gaya'); } catch (e) { prompt('Ye link copy karein:', url || text); }
   }
-  const shareSong = s => share(s.title, `🎵 ${s.title} — ${s.artist} | SurTaal par suno`, shareUrl(s.id));
+  const shareSong = s => share(s.title, `🎵 ${s.title} — ${s.artist} | SurTaal par suno`, isAu(s) ? s.link : shareUrl(s.id));
 
   /* =================== render: main =================== */
   let tab = 'home', homeFilter = 'all', searchQ = '', libFilter = 'all';
@@ -615,12 +835,23 @@
       <div class="quick" aria-label="Start listening">${quick.slice(0, 8).join('')}</div>
       ${artists.length ? `<h2 class="h2">Artists you like</h2><div class="hscroll">${artists.map(a => `<button class="card" data-act="open" data-page="mix" data-id="${esc(a)}" aria-label="${esc(a)} Mix kholein"><div class="cimg">${mixCover(a)}</div><div class="cs">${esc(a)} aur unke jaise artists</div></button>`).join('')}</div>` : ''}
       ${rec.length ? `<h2 class="h2">Recents</h2><div class="hscroll">${rec.map((s, i) => songCard(s, rl, i)).join('')}</div>` : ''}
+      <h2 class="h2 au-h">Audius <span class="au-tag">background + EQ</span></h2>
+      <p class="sub pad au-sub">Free, legal indie music — screen band hone par bhi chalta hai, EQ ke saath.</p>
+      <div class="hscroll" data-lazy="au-trend">${skelCards()}</div>
       ${showLangs.map(l => `<h2 class="h2">Trending ${esc(l)}</h2><div class="hscroll" data-lazy="trend" data-k="${esc(l)}">${skelCards()}</div>`).join('')}
-      <p class="sub" style="text-align:center;margin:28px 16px 0">SurTaal · gaane YouTube ke official player se chalte hain</p>`;
+      <p class="sub" style="text-align:center;margin:28px 16px 0">SurTaal · YouTube gaane official player se (background mein nahi chalte) · Audius gaane background + EQ ke saath</p>`;
   }
   const skelCards = () => Array.from({ length: 4 }, () => `<div class="card"><div class="cimg skel"></div><div class="ct skel" style="height:14px;width:80%;border-radius:4px"></div></div>`).join('');
   async function fillSection(el) {
     el.dataset.filled = '1';
+    if (el.dataset.lazy === 'au-trend') {
+      try {
+        const songs = await auTrending(25);
+        const lid = regList(songs, { name: 'Audius Trending', type: 'Audius' });
+        el.innerHTML = songs.length ? songs.map((s, i) => songCard(s, lid, i)).join('') : '<div class="empty">Kuch nahi mila</div>';
+      } catch (e) { el.outerHTML = `<div class="notice">${friendlyError(e)}</div>`; }
+      return;
+    }
     if (el.dataset.lazy === 'trend') {
       const L = LANGS.find(x => x.k === el.dataset.k) || LANGS[0];
       try {
@@ -632,16 +863,26 @@
   }
 
   /* ----- search ----- */
-  let searchResults = null, searchErr = null, searching = false;
+  let searchResults = null, searchErr = null, searching = false, searchSrc = 'yt', auBrowse = null, auBrowseErr = null;
   function renderSearch() {
     let body = '';
+    const srcTabs = `<div class="chips pad src-tabs" role="tablist" aria-label="Music source">
+        <button class="pill${searchSrc === 'yt' ? ' on' : ''}" data-act="search-src" data-k="yt" role="tab" aria-selected="${searchSrc === 'yt'}">YouTube</button>
+        <button class="pill${searchSrc === 'au' ? ' on' : ''}" data-act="search-src" data-k="au" role="tab" aria-selected="${searchSrc === 'au'}">Audius (background + EQ)</button></div>
+      <p class="sub pad src-note">${searchSrc === 'au' ? 'Audius: free indie music · screen band / app background me bhi chalta hai · EQ kaam karta hai' : 'YouTube gaane background mein nahi chalte (official player). Background ke liye Audius try karein.'}</p>`;
     if (searching) body = `<div class="songs">${Array.from({ length: 6 }, () => `<div class="song"><div class="sthumb skel"></div><div class="smeta"><div class="skel" style="height:14px;width:70%;border-radius:4px"></div></div></div>`).join('')}</div>`;
     else if (searchErr) body = `<div class="notice">${friendlyError(searchErr)}</div>`;
     else if (searchResults) {
       const lid = regList(searchResults, { name: `"${searchQ}"`, type: 'Search' });
-      const artistHit = ARTISTS.find(a => a.name.toLowerCase() === searchQ.toLowerCase()) || (searchResults[0] && searchResults.filter(s => s.artist === searchResults[0].artist).length >= 3 ? { name: searchResults[0].artist } : null);
+      const artistHit = searchSrc === 'au' ? null : ARTISTS.find(a => a.name.toLowerCase() === searchQ.toLowerCase()) || (searchResults[0] && searchResults.filter(s => s.artist === searchResults[0].artist).length >= 3 ? { name: searchResults[0].artist } : null);
       body = (artistHit ? `<div class="songs"><div class="song artist-row"><button class="sbtn" data-act="open" data-page="artist" data-id="${esc(artistHit.name)}" aria-label="${esc(artistHit.name)} artist page"><span class="sthumb" data-aphoto="${esc(artistHit.name)}" style="overflow:hidden;border-radius:50%"><span class="ini mixcover"><span class="initials" style="font-size:18px">${esc(initials(artistHit.name))}</span></span></span><span class="smeta"><span class="stitle">${esc(artistHit.name)}</span><span class="sartist">Artist</span></span></button></div></div>` : '')
         + (searchResults.length ? `<div class="songs">${searchResults.map((s, i) => songRow(s, lid, i)).join('')}</div>` : `<div class="empty">"${esc(searchQ)}" ke liye kuch nahi mila. Kuch aur try karein.</div>`);
+    } else if (searchSrc === 'au') {
+      if (!auBrowse && !auBrowseErr) { auTrending(25).then(v => { auBrowse = v; }).catch(e => { auBrowseErr = e; }).then(() => { if (tab === 'search' && !topPage() && searchSrc === 'au' && !searchResults) renderMain(); }); }
+      const al = auBrowse && regList(auBrowse, { name: 'Audius Trending', type: 'Audius' });
+      body = (S.recentSearches.length ? `<h2 class="h2" style="margin-top:16px">Recent searches</h2><div class="chips pad" style="flex-wrap:wrap">${S.recentSearches.map(q => `<button class="pill" data-act="search-q" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : '')
+        + `<h2 class="h2">Audius par trending</h2>`
+        + (auBrowseErr ? `<div class="notice">${friendlyError(auBrowseErr)}</div>` : auBrowse ? `<div class="songs">${auBrowse.map((s, i) => songRow(s, al, i)).join('')}</div>` : `<div class="songs">${Array.from({ length: 6 }, () => `<div class="song"><div class="sthumb skel"></div><div class="smeta"><div class="skel" style="height:14px;width:70%;border-radius:4px"></div></div></div>`).join('')}</div>`);
     } else {
       body = (S.recentSearches.length ? `<h2 class="h2" style="margin-top:16px">Recent searches</h2><div class="chips pad" style="flex-wrap:wrap">${S.recentSearches.map(q => `<button class="pill" data-act="search-q" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>` : '')
         + `<h2 class="h2">Sab browse karein</h2><div class="tiles">${TILES.map(t => `<button class="tile" style="background:${t.c}" data-act="search-q" data-q="${esc(t.q)}" data-t="${esc(t.t)}">${esc(t.t)}<span class="tglyph" aria-hidden="true">${t.g}</span></button>`).join('')}</div>`;
@@ -651,14 +892,18 @@
         <label class="searchbox">${ic('search')}<span class="sr-only">Search</span>
           <input id="searchInput" type="search" enterkeyhint="search" placeholder="Kya sunna hai?" value="${esc(searchQ)}" autocomplete="off" aria-label="Gaane ya artist search karein">
           ${searchQ ? `<button type="button" class="icon-btn" style="width:40px;height:40px;color:#121212" data-act="search-clear" aria-label="Search saaf karein">${ic('close')}</button>` : ''}
-        </label></form>${body}`;
+        </label></form>${srcTabs}${body}`;
   }
   async function doSearch(q) {
     q = (q || '').trim(); if (!q) return;
     searchQ = q; searching = true; searchErr = null; searchResults = null;
     S.recentSearches = [q, ...S.recentSearches.filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 8); save(false);
     if (tab === 'search' && !topPage()) renderMain();
-    try { searchResults = await ytSearch(q, 25); } catch (e) { searchErr = e; }
+    const src = searchSrc;
+    let res = null, err = null;
+    try { res = src === 'au' ? await auSearch(q, 25) : await ytSearch(q, 25); } catch (e) { err = e; }
+    if (src !== searchSrc || q !== searchQ) return; // beech me source/query badal gaya
+    searchResults = res; searchErr = err;
     searching = false;
     if (tab === 'search' && !topPage()) renderMain();
   }
@@ -738,7 +983,7 @@
       ${note}
       ${songs ? (songs.length ? `<div class="songs">${songs.map((s, i) => songRow(s, lid, i)).join('')}</div>` : `<div class="empty">${p.kind === 'liked' ? 'Dil wala button dabao, gaane yahan aa jayenge 💚' : 'Is playlist me abhi koi gaana nahi.'}<br><br><button class="btn white" data-act="search-tab">Gaane dhoondhein</button></div>`)
         : (note ? '' : `<div class="songs">${Array.from({ length: 6 }, () => `<div class="song"><div class="sthumb skel"></div><div class="smeta"><div class="skel" style="height:14px;width:70%;border-radius:4px"></div></div></div>`).join('')}</div>`)}`;
-    if (songs && songs.length) fetchDurations(songs.map(s => s.id)).then(sec => { const el = $('#pdur'); if (el && sec && topPage() === p) el.textContent = ' · ' + fmtLong(sec); });
+    if (songs && songs.length) fetchDurations(songs.filter(s => !isAu(s)).map(s => s.id)).then(sec => sec + songs.reduce((a, s) => a + (isAu(s) ? (s.dur || 0) : 0), 0)).then(sec => { const el = $('#pdur'); if (el && sec && topPage() === p) el.textContent = ' · ' + fmtLong(sec); });
   }
   function renderRecents() {
     const rows = S.history.slice(0, 100);
@@ -777,14 +1022,14 @@
         ${sw('autoplay', st.autoplay, 'Autoplay', 'Queue khatam hone par milte-julte gaane (usi artist ke) chalte rahenge')}
         ${sw('gapless', st.gapless, 'Gapless playback', 'Gaanon ke beech ka gap kam karta hai')}
         ${row('sleep', 'Sleep timer', sleepLabel())}
-        ${row('eq', 'Equaliser', 'Jaldi aa raha hai', '<span class="pill" style="min-height:28px;font-size:12px">Soon</span>')}
+        ${row('eq', 'Equaliser', (EQ.on ? `On · ${esc(EQ.preset)}` : 'Off') + ' · sirf Audius gaanon par', `<span class="pill" style="min-height:28px;font-size:12px">${EQ.on ? 'On' : 'Off'}</span>`)}
         <h3>Content</h3>
         ${row('langs', 'Music languages', S.langs.join(', ') || 'Koi nahi')}
         <h3>Storage</h3>
         ${row('clear-history', 'History saaf karein', `${S.history.length} entries · Recents aur stats reset ho jayenge`)}
         ${row('clear-cache', 'Cache saaf karein', 'Search aur artist photos ka cache hata dega (Liked/playlists safe rahenge)')}
         <h3>About</h3>
-        ${row('about', 'SurTaal ke baare me', 'Version 1.0.0 · free, bina ads ke app')}
+        ${row('about', 'SurTaal ke baare me', 'Version 1.1.0 · free, bina ads ke app')}
       </div>`;
   }
 
@@ -797,7 +1042,7 @@
     np.innerHTML = `<div class="np-top"><button class="icon-btn" data-act="close-np" aria-label="Now Playing band karein">${ic('down')}</button>
         <div class="ctx"><small>Playing from ${esc(Q.ctx.type || 'SurTaal')}</small><b class="ellip" style="display:block">${esc(Q.ctx.name || c.title)}</b></div>
         <button class="icon-btn" data-act="cur-more" aria-label="Gaane ke options">${ic('more')}</button></div>
-      <div class="np-art" aria-hidden="true"></div>
+      <div class="np-art${isAu(c) ? ' au-art' : ''}" aria-hidden="true">${isAu(c) ? `<img src="${esc(c.thumb)}" alt="">` : ''}</div>
       <div class="np-row"><div style="flex:1;min-width:0"><div class="np-title">${esc(c.title)}</div><div class="np-artist"><button data-act="open-artist-cur">${esc(c.artist)}</button></div></div>
         <button class="icon-btn${l ? ' green' : ''}" id="npLike" data-act="like-cur" aria-label="${l ? 'Liked Songs se hatayein' : 'Liked Songs me jodein'}">${ic(l ? 'heartFill' : 'heart')}</button></div>
       <div class="seek"><input type="range" id="npSeek" min="0" max="1" value="0" step="1" aria-label="Seek"><div class="times"><span id="npCur">0:00</span><span id="npDur">0:00</span></div></div>
@@ -809,8 +1054,9 @@
         <button class="icon-btn sm${Q.repeat !== 'off' ? ' green dotted' : ''}" data-act="repeat" aria-label="Repeat: ${Q.repeat}">${ic(Q.repeat === 'one' ? 'repeatOne' : 'repeat')}</button></div>
       <div class="np-bottom"><button class="icon-btn sm" data-act="share-cur" aria-label="Share karein">${ic('share')}</button>
         ${sleepEnd || sleepAfterSong ? `<button class="pill" data-act="sleep">${ic('timer', 'style="width:16px;height:16px"')} ${sleepLabel()}</button>` : ''}
+        ${isAu(c) ? `<button class="pill${EQ.on ? ' on' : ''}" data-act="open-eq" aria-label="Equaliser">${ic('eq', 'style="width:16px;height:16px"')} EQ</button>` : ''}
         <button class="icon-btn sm" data-act="open-queue" aria-label="Queue dekhein">${ic('queue')}</button></div>
-      <p class="legal-mini">Video YouTube ke official player me chal raha hai. Screen band hone par music ruk sakta hai.</p>`;
+      <p class="legal-mini">${isAu(c) ? `${AU_BADGE} Audius se stream · background aur screen-off play + EQ supported.${auNoEqId === c.id ? ' (Is gaane par EQ nahi — CORS)' : ''}` : 'YouTube gaane background mein nahi chalte — video YouTube ke official player me chal raha hai, app band/screen off hone par ruk jayega.'}</p>`;
     requestAnimationFrame(placeHost);
   }
   $('#np').addEventListener('scroll', () => requestAnimationFrame(placeHost), { passive: true });
@@ -822,7 +1068,8 @@
     const songs = up.map(i => Q.list[i]);
     const lid = regList(songs, { name: Q.ctx.name, type: 'queue' });
     $('#queue').innerHTML = `<div class="np-top"><button class="icon-btn" data-act="close-queue" aria-label="Queue band karein">${ic('down')}</button><div class="ctx"><b>Queue</b></div><span style="width:48px"></span></div>
-      ${c ? `<div class="qh">Abhi chal raha hai</div><div class="q-now"><div class="q-slot" aria-hidden="true"></div><div style="min-width:0"><div class="stitle ellip" style="color:var(--green);font-weight:700">${esc(c.title)}</div><div class="sub ellip">${esc(c.artist)}</div></div></div>` : ''}
+      ${c ? `<div class="qh">Abhi chal raha hai</div><div class="q-now"><div class="q-slot" aria-hidden="true">${isAu(c) ? `<img src="${esc(c.thumb)}" alt="">` : ''}</div><div style="min-width:0"><div class="stitle ellip" style="color:var(--green);font-weight:700">${esc(c.title)}</div><div class="sub ellip">${esc(c.artist)}</div></div></div>` : ''}
+      ${[c, ...songs].some(x => x && !isAu(x)) ? '<p class="sub pad q-note">YouTube gaane background mein nahi chalte. Audius gaane chalte rahenge.</p>' : ''}
       <div class="qh">Aage aane wale${Q.ctx.name ? ': ' + esc(Q.ctx.name) : ''}</div>
       ${songs.length ? `<div class="songs">${songs.map((s, i) => songRow(s, lid, i, { remove: String(Q.pos + 1 + i) })).join('')}</div>` : `<div class="empty">${S.settings.autoplay ? 'Queue khatam hone par autoplay milte-julte gaane chalayega.' : 'Queue khaali hai.'}</div>`}
       <div class="controls" style="padding:8px 12px">
@@ -855,6 +1102,17 @@
     const m = $('#modal'); m.innerHTML = html; m.setAttribute('aria-label', label || 'Dialog');
     $('#modalWrap').classList.remove('hidden'); pushLayer({ type: 'modal' });
     setTimeout(() => { const i = $('input', m); if (i) { i.focus(); i.select(); } }, 60);
+  }
+
+  function openEQ() {
+    const fl = f => f >= 1000 ? (f / 1000) + 'k' : String(f);
+    const note = eqStatus();
+    openSheet(`<div class="shead"><b style="font-size:18px">Equaliser</b><span class="sub" style="margin-left:auto">Audius gaanon ke liye</span></div>
+      <button class="set-row eq-row" id="eqSwitch" data-act="eq-toggle" role="switch" aria-checked="${EQ.on}"><span class="st"><b>EQ ${EQ.on ? 'on' : 'off'}</b><span>${esc(EQ.on ? EQ.preset : 'Original sound')}</span></span><span class="switch" aria-checked="${EQ.on}"></span></button>
+      ${note ? `<p class="notice eq-note">${esc(note)}</p>` : ''}
+      <div class="chips pad eq-presets" style="flex-wrap:wrap">${Object.keys(EQ_PRESETS).map(k => `<button class="pill${EQ.on && EQ.preset === k ? ' on' : ''}" data-act="eq-preset" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+      <div class="eq-bands">${EQ_BANDS.map((f, i) => `<label class="eq-band"><span class="eq-f">${fl(f)}Hz</span><input type="range" class="eq-range" data-i="${i}" min="-12" max="12" step="1" value="${EQ.gains[i]}" aria-label="${fl(f)} Hz"><span class="eq-v" id="eqv${i}">${(EQ.gains[i] > 0 ? '+' : '') + EQ.gains[i]} dB</span></label>`).join('')}</div>
+      <p class="sub pad" style="font-size:12px;margin-top:6px">Settings is phone par save rehti hain. YouTube gaanon par EQ nahi lagta.</p>`, 'Equaliser');
   }
 
   let sheetSong = null, sheetCtx = null;
@@ -985,7 +1243,8 @@
       case 'lsort': S.libSort = { recent: 'alpha', alpha: 'added', added: 'recent' }[S.libSort] || 'recent'; save(false); renderMain(); break;
       case 'lview': S.libView = S.libView === 'grid' ? 'list' : 'grid'; save(false); renderMain(); break;
       case 'search-q': { const q = el.dataset.q; if (tab !== 'search' || topPage()) switchTab('search'); setTimeout(() => doSearch(q), 0); break; }
-      case 'search-clear': searchQ = ''; searchResults = null; searchErr = null; renderMain(); setTimeout(() => $('#searchInput') && $('#searchInput').focus(), 30); break;
+      case 'search-src': { const k = el.dataset.k; if (k === searchSrc) break; searchSrc = k; searchResults = null; searchErr = null; if (k === 'au' && auBrowseErr) auBrowseErr = null; if (searchQ) doSearch(searchQ); else renderMain(); break; }
+      case 'search-clear': searchQ = ''; searchResults = null; searchErr = null; searching = false; renderMain(); setTimeout(() => $('#searchInput') && $('#searchInput').focus(), 30); break;
 
       /* playback */
       case 'playlist': { const r = songFrom(el); if (!r || !r.s) break; if (r.L.ctx && r.L.ctx.type === 'queue') { Q.pos = Q.pos + 1 + (+el.dataset.i); playCurrent(); break; } startQueue(r.L.songs, +el.dataset.i, r.L.ctx); break; }
@@ -998,7 +1257,7 @@
       case 'like-cur': if (Q.cur()) toggleLike(Q.cur()); break;
       case 'share-cur': if (Q.cur()) shareSong(Q.cur()); break;
       case 'cur-more': if (Q.cur()) songSheet(Q.cur(), Q.ctx); break;
-      case 'open-artist-cur': { const c = Q.cur(); if (c) goBackTo(0, () => openPage({ kind: 'artist', id: c.artist })); break; }
+      case 'open-artist-cur': { const c = Q.cur(); if (c && !isAu(c)) closeOverlays(() => openPage({ kind: 'artist', id: c.artist })); else if (c) closeOverlays(() => { searchSrc = 'au'; switchTab('search'); setTimeout(() => doSearch(c.artist), 0); }); break; }
       case 'close-np': closeType('np'); break;
       case 'close-queue': closeType('queue'); break;
       case 'open-queue': openQueue(); break;
@@ -1012,7 +1271,7 @@
       case 'sh-queue': { const s = sheetSong; goBack(() => addToQueue(s, false)); break; }
       case 'sh-playnext': { const s = sheetSong; goBack(() => { addToQueue(s, true); }); break; }
       case 'sh-goqueue': goBack(() => { if (Q.cur()) openQueue(); else toast('Abhi queue khaali hai'); }); break;
-      case 'sh-artist': { const s = sheetSong; goBackTo(0, () => openPage({ kind: 'artist', id: s.artist })); break; }
+      case 'sh-artist': { const s = sheetSong; if (isAu(s)) closeOverlays(() => { searchSrc = 'au'; switchTab('search'); setTimeout(() => doSearch(s.artist), 0); }); else closeOverlays(() => openPage({ kind: 'artist', id: s.artist })); break; }
       case 'sh-share': { const s = sheetSong; goBack(() => shareSong(s)); break; }
       case 'add-to-pl': { const s = sheetSong, id = el.dataset.id; goBack(() => { const pl = S.playlists.find(p => p.id === id); if (!pl) return; if (pl.songs.some(x => x.id === s.id)) { toast('Ye gaana pehle se playlist me hai'); return; } pl.songs.push(s); pl.updated = now(); save(); toast(`"${pl.name}" me jod diya`); if (topPage()) renderMain(); }); break; }
       case 'new-pl-with': goBack(() => createModal(true)); break;
@@ -1021,7 +1280,7 @@
       /* page actions */
       case 'follow': { const n = el.dataset.id; if (S.followed.includes(n)) { S.followed = S.followed.filter(x => x !== n); toast('Unfollow kar diya'); } else { S.followed.unshift(n); toast(`${n} ko follow kar liya`); } save(); renderMain(); break; }
       case 'save-mix': { const n = el.dataset.id; const songs = cacheGet('s:' + (n + ' songs').toLowerCase() + ':25', 0, true) || []; if (!songs.length) { toast('Gaane load hone do, phir save karein'); break; } const pl = { id: uid(), name: n + ' Mix', songs: songs.slice(), created: now(), updated: now() }; S.playlists.unshift(pl); save(); toast('Your Library me save ho gaya'); break; }
-      case 'share-page': { const p = topPage(); if (!p) break; const L = Object.values(LISTS).reverse().find(x => x.ctx && x.ctx.page === p); const first = L && L.songs[0]; const name = p.kind === 'liked' ? 'Liked Songs' : p.kind === 'playlist' ? ((S.playlists.find(x => x.id === p.id) || {}).name || 'Playlist') : p.kind === 'mix' ? p.id + ' Mix' : p.id; share(name, `🎶 ${name} — SurTaal par suno${first ? ': ' + first.title : ''}`, first ? shareUrl(first.id) : location.origin + location.pathname); break; }
+      case 'share-page': { const p = topPage(); if (!p) break; const L = Object.values(LISTS).reverse().find(x => x.ctx && x.ctx.page === p); const first = L && L.songs[0]; const name = p.kind === 'liked' ? 'Liked Songs' : p.kind === 'playlist' ? ((S.playlists.find(x => x.id === p.id) || {}).name || 'Playlist') : p.kind === 'mix' ? p.id + ' Mix' : p.id; share(name, `🎶 ${name} — SurTaal par suno${first ? ': ' + first.title : ''}`, first ? (isAu(first) ? first.link : shareUrl(first.id)) : location.origin + location.pathname); break; }
       case 'pl-more': { const id = el.dataset.id; openSheet(`<button class="menu-item" data-act="pl-rename" data-id="${id}">${ic('edit')} Naam badlein</button><button class="menu-item" data-act="pl-delete" data-id="${id}">${ic('trash')} Playlist delete karein</button>`, 'Playlist options'); break; }
       case 'pl-rename': { const id = el.dataset.id; goBack(() => createModal(false, id)); break; }
       case 'pl-delete': { const id = el.dataset.id; goBack(() => { const pl = S.playlists.find(p => p.id === id); if (pl && confirm(`"${pl.name}" delete karein?`)) { S.playlists = S.playlists.filter(p => p.id !== id); save(); goBack(); toast('Playlist delete ho gayi'); } }); break; }
@@ -1042,7 +1301,9 @@
           <button class="menu-item" data-act="sleep-set" data-m="end">Gaana khatam hone par</button>
           <button class="menu-item" data-act="sleep-set" data-m="0">Timer band karein</button>`, 'Sleep timer'); break;
       case 'sleep-set': { const m = el.dataset.m; goBack(() => { setSleep(m === 'end' ? 'end' : +m); if (topPage() && topPage().kind === 'settings') renderMain(); if (topOf('np')) renderNP(); }); break; }
-      case 'eq': toast('Equaliser jaldi aa raha hai 🎚️'); break;
+      case 'eq': case 'open-eq': openEQ(); break;
+      case 'eq-toggle': EQ.on = !EQ.on; saveEQ(); if (EQ.on && auEl !== audioPlain) ensureEQGraph(); resumeCtx(); applyEQ(); openEQ(); if (topPage() && topPage().kind === 'settings') renderMain(); toast(EQ.on ? 'EQ on (Audius gaanon par)' : 'EQ off'); break;
+      case 'eq-preset': { const k = el.dataset.k; if (!EQ_PRESETS[k]) break; EQ.preset = k; EQ.gains = EQ_PRESETS[k].slice(); if (!EQ.on) { EQ.on = true; if (auEl !== audioPlain) ensureEQGraph(); resumeCtx(); } saveEQ(); applyEQ(); openEQ(); if (topPage() && topPage().kind === 'settings') renderMain(); break; }
       case 'langs': onbFromSettings = true; onbStep = 1; S.onboarded = false; goBackTo(0, () => { renderMain(); window.scrollTo(0, 0); }); break;
       case 'clear-history': if (confirm('Poori listening history saaf karein?')) { S.history = []; S.listenSec = 0; save(); renderMain(); toast('History saaf ho gayi'); } break;
       case 'clear-cache': pruneCache(true); toast('Cache saaf ho gaya'); break;
@@ -1070,10 +1331,19 @@
 
   /* seek */
   document.addEventListener('input', e => {
+    if (e.target.classList && e.target.classList.contains('eq-range')) {
+      const i = +e.target.dataset.i, v = Math.max(-12, Math.min(12, +e.target.value || 0));
+      EQ.gains[i] = v; EQ.preset = 'Custom';
+      if (!EQ.on) { EQ.on = true; if (auEl !== audioPlain) ensureEQGraph(); resumeCtx(); const sw = $('#eqSwitch'); if (sw) { sw.setAttribute('aria-checked', 'true'); $('.switch', sw).setAttribute('aria-checked', 'true'); } }
+      applyEQ(); saveEQ();
+      const lb = $('#eqv' + i); if (lb) lb.textContent = (v > 0 ? '+' : '') + v + ' dB';
+      $$('#sheet [data-act=eq-preset]').forEach(b => b.classList.remove('on'));
+      return;
+    }
     if (e.target.id === 'npSeek') { seeking = true; const r = e.target; r.style.setProperty('--p', (r.value / (r.max || 1) * 100) + '%'); const c = $('#npCur'); if (c) c.textContent = fmt(r.value); }
   });
   document.addEventListener('change', e => {
-    if (e.target.id === 'npSeek') { if (ytReady) yt.seekTo(+e.target.value, true); seeking = false; }
+    if (e.target.id === 'npSeek') { seekTo(+e.target.value); seeking = false; }
   });
 
   /* keyboard: Escape closes top layer, space toggles */
@@ -1085,7 +1355,7 @@
   async function handleHash() {
     const m = /[#&]play=([A-Za-z0-9_-]{11})/.exec(location.hash);
     if (!m) return;
-    history.replaceState({ st: layers.length }, '', location.pathname + location.search);
+    history.replaceState(navState(layers.length), '', location.pathname + location.search);
     const id = m[1];
     let s;
     try { s = await videoById(id); } catch (e) { s = { id, title: 'Shared gaana', artist: 'SurTaal', thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` }; }
